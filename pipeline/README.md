@@ -31,7 +31,11 @@ logged to `pipeline_log.csv` on the output drive.
 | 3 Collate shows | `step3_collate.py` | both of the above | `Transcripts_Collated\PeakAnalysis\` and `\Transcripts\` |
 | 4 Show cards | `step4_context_summary.py` | `Transcripts_Collated\PeakAnalysis\` | `Transcripts_Collated\ContextualSummary\` |
 
-Step 4 needs the Ollama app running.
+Step 4 needs the Ollama app running. It is as heavy on the PC as rendering, so before it
+starts it asks **how many shows to do this run** (strongest shows first). It rests the GPU
+between shows and between parts (adjustable in the settings menu), unloads the model when
+it finishes, and **Ctrl+C** stops it cleanly: finished parts are kept and the next run
+carries on from there.
 
 OBS leaves an `.mkv` next to the remuxed `.mp4` of the same recording. Step 1 skips the
 `.mkv` when the `.mp4` is there, and step 3 leaves out any older `.mkv` transcripts that

@@ -22,6 +22,9 @@ DEFAULTS = {
     "ollama": {
         "url": "http://localhost:11434",
         "model": "qwen3.5:4b",      # exact name from `ollama list`; blank = use the only installed model
+        "pause_between_shows_s": 60,   # rest the GPU this long after each show
+        "pause_between_parts_s": 5,    # and this long after each 10-minute part of a show
+        "num_ctx": 8192,               # model memory per call; 4096 is lighter but sees less at once
     },
     "context": {                    # step 4, show cards: which shows get one
         "top_n_shows": 25,          # best N eligible shows by show_score; 0 = every eligible show
@@ -61,6 +64,7 @@ BASE = Path(SETTINGS["folders"]["output"])
 SOURCE_ROOT = Path(SETTINGS["folders"]["footage"])
 OLLAMA_URL = SETTINGS["ollama"]["url"]
 OLLAMA_MODEL = SETTINGS["ollama"]["model"]
+OLLAMA_SETTINGS = SETTINGS["ollama"]
 CONTEXT_SETTINGS = SETTINGS["context"]
 
 TRANSCRIPTS = BASE / "Transcripts"                  # step 1: plain transcripts, one per recording

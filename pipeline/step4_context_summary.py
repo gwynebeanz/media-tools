@@ -6,13 +6,19 @@ import re, json, csv, time, urllib.request, urllib.error
 from datetime import datetime
 from pathlib import Path
 from tqdm import tqdm
-from pipeline_config import COLLATED_PEAKS, CONTEXT, OLLAMA_URL, ollama_model, CONTEXT_SETTINGS
+from pipeline_config import (COLLATED_PEAKS, CONTEXT, OLLAMA_URL, ollama_model, CONTEXT_SETTINGS,
+                             OLLAMA_SETTINGS)
 
 # Which shows to process: change these in the runner's settings menu (pipeline_settings.json)
 TOP_N_SHOWS = int(CONTEXT_SETTINGS["top_n_shows"])   # best N eligible shows by show_score; 0 = all
 ONLY = list(CONTEXT_SETTINGS["only"])                # just shows whose name contains one of these
 MIN_SHOW_MIN = float(CONTEXT_SETTINGS["min_show_min"])  # ignore anything shorter (clips, ads, assets)
 REDO = bool(CONTEXT_SETTINGS["redo"])                # True = redo shows that already have a card
+
+# Going easy on the laptop: also in the settings menu
+PAUSE_SHOWS_S = float(OLLAMA_SETTINGS["pause_between_shows_s"])
+PAUSE_PARTS_S = float(OLLAMA_SETTINGS["pause_between_parts_s"])
+NUM_CTX = int(OLLAMA_SETTINGS["num_ctx"])            # context window sent to Ollama
 
 # ---------------- SETTINGS ----------------
 SKIP_FLAGS = {"MIXED_AUDIO_VIDEO", "SPARSE_TRANSCRIPT"}   # data we can't trust yet
@@ -21,14 +27,13 @@ SKIP_FLAGS = {"MIXED_AUDIO_VIDEO", "SPARSE_TRANSCRIPT"}   # data we can't trust 
 CHUNK_MIN = 10              # minutes of show per model call
 MAX_CHUNK_CHARS = 12000     # hard cap on characters per call
 MAX_NOTES_CHARS = 14000     # if combined notes are bigger than this, merge in stages
-NUM_CTX = 8192              # context window sent to Ollama
 TEMPERATURE = 0.2
 THINK = False               # keeps "thinking" models from spending the whole budget reasoning
 NUM_PREDICT_CHUNK = 900     # max tokens the model may write per chunk
 NUM_PREDICT_MERGE = 1800
 TIMEOUT_S = 900
 RETRIES = 3
-KEEP_ALIVE = "30m"
+KEEP_ALIVE = "10m"          # the model is unloaded straight after each run anyway
 PROMPT_VERSION = 1          # bump when you edit the prompts, so old cached chunks aren't reused
 
 # Audio cross-check: a model-picked moment counts as "confirmed" if the room got loud
@@ -328,6 +333,8 @@ def process_show(show, out_json, out_txt, cache_path):
             cache_path.parent.mkdir(parents=True, exist_ok=True)
             cache_path.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
             tqdm.write(f"    part {i + 1}/{len(chunks)} ({fmt(a)}-{fmt(b)}) {time.time() - t0:.0f}s")
+            if PAUSE_PARTS_S and i < len(chunks) - 1:
+                time.sleep(PAUSE_PARTS_S)
         notes.append(dict(range=f"{fmt(a)}-{fmt(b)}", **cache["chunks"][key]))
 
     t0 = time.time()
@@ -491,32 +498,77 @@ def preview():
     return "\n".join(lines), len(todo)
 
 
-def run():
-    """Make show cards for the selected shows. Returns dict(done, failed)."""
+def unload_model():
+    """Tell Ollama to free the GPU now instead of keeping the model loaded."""
+    if not MODEL:
+        return
+    try:
+        req = urllib.request.Request(
+            OLLAMA_URL + "/api/generate",
+            data=json.dumps({"model": MODEL, "keep_alive": 0}).encode(),
+            headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=30).read()
+        print("Model unloaded from the GPU.")
+    except Exception as e:
+        print(f"(couldn't unload the model: {e})")
+
+
+def ask_how_many(n):
+    """How many shows to do this run. Enter = all n."""
+    while True:
+        a = input(f"\nHow many shows this run? [Enter = all {n}, or a number, 0 = none] ").strip()
+        if not a:
+            return n
+        if a.isdigit():
+            return min(int(a), n)
+        print("   Please type a number.")
+
+
+def run(how_many=None):
+    """Make show cards for the selected shows, strongest first. Asks how many to do
+    unless how_many is given. Ctrl+C stops cleanly; finished parts are kept and the
+    next run carries on from there. Returns dict(done, failed, stopped)."""
     global MODEL
     MODEL = ollama_model()
     CONTEXT.mkdir(parents=True, exist_ok=True)
     todo = pending()
-    print(f"Model: {MODEL}\nShows to do: {len(todo)}")
+    print(f"Model: {MODEL}\nShows waiting for a card: {len(todo)}")
+    if how_many is None:
+        how_many = ask_how_many(len(todo))
+    todo = todo[:how_many]
+    if not todo:
+        return dict(done=0, failed=0)
+    print(f"Doing {len(todo)} show(s). Pause {PAUSE_SHOWS_S:g}s between shows, "
+          f"{PAUSE_PARTS_S:g}s between parts. Press Ctrl+C to stop; it carries on from there next time.")
     fails = done = failed = 0
-    for show in tqdm(todo, unit="show"):
-        out_dir = CONTEXT / show["folder"] if show["folder"] else CONTEXT
-        out_json, out_txt = out_dir / f"{show['name']}.json", out_dir / f"{show['name']}.txt"
-        tqdm.write(f"  {show['name']} ({show['stats'].get('duration_min')} min)")
-        try:
-            process_show(show, out_json, out_txt, out_dir / f"{show['name']}.chunks.json")
-            fails = 0
-            done += 1
-        except Exception as e:
-            fails += 1
-            failed += 1
-            tqdm.write(f"FAILED {show['name']} - {e}")
-            if fails >= 3:
-                print("3 failures in a row, stopping. Check that Ollama is running.")
-                break
+    stopped = False
+    try:
+        for k, show in enumerate(tqdm(todo, unit="show")):
+            out_dir = CONTEXT / show["folder"] if show["folder"] else CONTEXT
+            out_json, out_txt = out_dir / f"{show['name']}.json", out_dir / f"{show['name']}.txt"
+            tqdm.write(f"  {show['name']} ({show['stats'].get('duration_min')} min)")
+            try:
+                process_show(show, out_json, out_txt, out_dir / f"{show['name']}.chunks.json")
+                fails = 0
+                done += 1
+            except Exception as e:
+                fails += 1
+                failed += 1
+                tqdm.write(f"FAILED {show['name']} - {e}")
+                if fails >= 3:
+                    print("3 failures in a row, stopping. Check that Ollama is running.")
+                    break
+            if PAUSE_SHOWS_S and k < len(todo) - 1:
+                tqdm.write(f"  resting {PAUSE_SHOWS_S:g}s...")
+                time.sleep(PAUSE_SHOWS_S)
+    except KeyboardInterrupt:
+        stopped = True
+        print("\nStopped by you. Finished parts are saved; the next run carries on from there.")
+    finally:
+        unload_model()
     write_index()
     print("Done.")
-    return dict(done=done, failed=failed)
+    return dict(done=done, failed=failed, stopped=stopped)
 
 
 if __name__ == "__main__":

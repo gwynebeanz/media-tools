@@ -102,15 +102,18 @@ def settings_menu():
     s = cfg.load_settings()
     changes = []
     while True:
-        f, c = s["folders"], s["context"]
+        f, c, o = s["folders"], s["context"], s["ollama"]
         print("\n SETTINGS (saved in pipeline_settings.json)")
         print(f"   1  Footage folder       {f['footage']}")
         print(f"   2  Output folder        {f['output']}")
-        print(f"   3  Show cards: how many top shows (0 = all)   {c['top_n_shows']}")
+        print(f"   3  Show cards: pick from the top N shows (0 = all) {c['top_n_shows']}")
         print(f"   4  Show cards: shortest show, minutes         {c['min_show_min']}")
         print(f"   5  Show cards: only these shows               {', '.join(c['only']) or '(all)'}")
         print(f"   6  Show cards: redo shows that have a card    {'yes' if c['redo'] else 'no'}")
-        a = ask("Change which? [1-6, Enter = done] ", ["", "1", "2", "3", "4", "5", "6"])
+        print(f"   7  Ollama: rest after each show, seconds      {o['pause_between_shows_s']}")
+        print(f"   8  Ollama: rest after each part, seconds      {o['pause_between_parts_s']}")
+        print(f"   9  Ollama: context size (8192, or 4096 = lighter) {o['num_ctx']}")
+        a = ask("Change which? [1-9, Enter = done] ", ["", "1", "2", "3", "4", "5", "6", "7", "8", "9"])
         if a == "":
             break
         if a in "12":
@@ -143,6 +146,19 @@ def settings_menu():
             val = [x.strip() for x in typed.split(",") if x.strip()]
             changes.append(f"only: {c['only']} -> {val}")
             c["only"] = val
+        elif a in "789":
+            key = {"7": "pause_between_shows_s", "8": "pause_between_parts_s", "9": "num_ctx"}[a]
+            typed = input(f"   New value (now {o[key]}): ").strip()
+            try:
+                val = int(typed)
+                if val < 0 or (a == "9" and val < 2048):
+                    raise ValueError
+            except ValueError:
+                print("   Needs a whole number" + (" of 2048 or more." if a == "9" else " of 0 or more.")
+                      + " Unchanged.")
+                continue
+            changes.append(f"{key}: {o[key]} -> {val}")
+            o[key] = val
         elif a == "6":
             c["redo"] = not c["redo"]
             changes.append(f"redo: {not c['redo']} -> {c['redo']}")
