@@ -242,9 +242,10 @@ def mark_untuned(rows, cols):
     return [c + "_untuned" if c in UNTUNED else c for c in cols]
 
 
-def write_summary(OUT, csv_name):
+def write_summary(OUT, csv_name, paths):
+    """Summary of the show files built from the current transcripts (old leftovers ignored)."""
     rows = []
-    for p in sorted(OUT.rglob("*.txt")):
+    for p in sorted(paths):
         with open(p, encoding="utf-8") as fh:
             for _ in range(6):
                 ln = fh.readline()
@@ -287,6 +288,26 @@ def group_inputs(root):
         proj, matched = project_of(src)
         unmatched += 0 if matched else 1
         groups[str(proj).lower()].append(dict(tp=tp, root=root, src=src, proj=proj))
+    # The same recording transcribed or analysed more than once (e.g. a copied/backup
+    # folder): keep only the newest transcript of each source, never join it to itself.
+    copies, copy_dirs = 0, set()
+    for key, g in groups.items():
+        newest = {}
+        for x in g:
+            k = str(x["src"]).lower()
+            if k not in newest or x["tp"].stat().st_mtime > newest[k]["tp"].stat().st_mtime:
+                newest[k] = x
+        if len(newest) < len(g):
+            keep = {id(x) for x in newest.values()}
+            for x in g:
+                if id(x) not in keep:
+                    copies += 1
+                    copy_dirs.add(x["tp"].relative_to(root).parts[0])
+            groups[key] = [x for x in g if id(x) in keep]
+    if copies:
+        warnings.append(f"left out {copies} older duplicate transcripts of recordings that are "
+                        f"also elsewhere in {root.name} (from: {', '.join(sorted(copy_dirs))}). "
+                        "The newest copy of each recording was used.")
     twins = 0
     for key, g in groups.items():
         drop = drop_obs_twins([x["src"] for x in g])
@@ -334,13 +355,34 @@ def targets(groups, OUT):
     return out
 
 
+def leftovers(OUT, plan):
+    """Show files in OUT that the current transcripts don't produce (e.g. from an old
+    backup folder). They are ignored by the summary and step 4, but are worth moving out."""
+    current = {t[2] for t in plan}
+    old = [p for p in OUT.rglob("*.txt") if p not in current] if OUT.exists() else []
+    if not old:
+        return []
+    dirs = sorted({str(p.parent.relative_to(OUT)) for p in old})
+    return [f"{len(old)} old show files in {OUT} aren't made from the current transcripts and "
+            f"are ignored (in: {', '.join(dirs)}). You can move them out of the way to tidy up."]
+
+
+def current_outputs(src_dir=ANALYSED, OUT=COLLATED_PEAKS):
+    """Paths of the show files the current transcripts produce. Step 4 uses this."""
+    groups, _, _ = group_inputs(src_dir)
+    return {t[2] for t in targets(groups, OUT)}
+
+
 def preview():
     lines, total = [], 0
     for src_dir, out_dir, _ in JOBS:
-        groups, _, _ = group_inputs(src_dir)
-        n = sum(1 for t in targets(groups, out_dir) if t[3])
+        groups, warns, _ = group_inputs(src_dir)
+        plan = targets(groups, out_dir)
+        n = sum(1 for t in plan if t[3])
         total += n
         lines.append(f"{src_dir}  ->  {out_dir}: {n} of {len(groups)} shows to (re)build")
+        lines += ["   NOTE: " + w for w in warns if not w.startswith("no '# source:'")]
+        lines += ["   NOTE: " + w for w in leftovers(out_dir, plan)]
     return "\n".join(lines), total
 
 
@@ -349,7 +391,8 @@ def collate(src_dir, OUT, csv_name):
     groups, warnings, unmatched = group_inputs(src_dir)
     built = skipped = failed = 0
     print(f"\n{src_dir}  ->  {OUT}")
-    for g, proj, out_path, stale in tqdm(targets(groups, OUT), unit="show"):
+    plan = targets(groups, OUT)
+    for g, proj, out_path, stale in tqdm(plan, unit="show"):
         if not stale:
             skipped += 1
             continue
@@ -360,7 +403,9 @@ def collate(src_dir, OUT, csv_name):
             failed += 1
             warnings.append(f"FAILED {proj.name}: {e}")
 
-    write_summary(OUT, csv_name)
+    write_summary(OUT, csv_name, [t[2] for t in plan if t[2].exists()])
+    for w in leftovers(OUT, plan):
+        warnings.append(w)
     print(f"Built {built}, unchanged {skipped}, from {sum(len(v) for v in groups.values())} transcripts.")
     if unmatched:
         print(f"{unmatched} transcripts had no YYYY-MM-DD folder in their path and were grouped by parent folder.")

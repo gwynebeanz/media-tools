@@ -431,8 +431,11 @@ def write_index():
 
 
 def pick_shows():
+    from step3_collate import current_outputs
     shows = []
-    for p in sorted(COLLATED_PEAKS.rglob("*.txt")):
+    for p in sorted(current_outputs()):      # ignores leftover show files from old folders
+        if not p.exists():
+            continue
         stats = read_stats(p)
         if not stats:
             continue
