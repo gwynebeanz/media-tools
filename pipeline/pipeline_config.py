@@ -91,6 +91,23 @@ def find_source(src):
     return p
 
 
+OBS_PREFER = (".mp4", ".mov")      # OBS records .mkv then remuxes to .mp4 beside it: keep the .mp4
+
+
+def obs_twin_key(src):
+    """(folder, name) of a video path, lower-cased, for spotting .mkv/.mp4 twins."""
+    p = PureWindowsPath(str(src))
+    return str(p.parent).lower(), p.stem.lower()
+
+
+def drop_obs_twins(srcs):
+    """From a list of source paths, the .mkv ones that have a same-name .mp4 (or .mov)
+    in the same folder also in the list. Those are OBS leftovers of the same recording."""
+    kept = {obs_twin_key(s) for s in srcs if PureWindowsPath(str(s)).suffix.lower() in OBS_PREFER}
+    return {s for s in srcs
+            if PureWindowsPath(str(s)).suffix.lower() == ".mkv" and obs_twin_key(s) in kept}
+
+
 def drive_label(path):
     """Volume label of the drive `path` is on ("" if unknown or not Windows)."""
     if os.name != "nt":

@@ -10,7 +10,7 @@ from collections import defaultdict
 import av
 from tqdm import tqdm
 from pipeline_config import (TRANSCRIPTS, ANALYSED, COLLATED_PLAIN, COLLATED_PEAKS,
-                             find_source)
+                             find_source, drop_obs_twins)
 
 # ---------------- SETTINGS ----------------
 # (input folder, output folder, summary CSV name)
@@ -20,6 +20,8 @@ PROJECT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-.+")   # YYYY-MM-DD-ProjectName-Inf
 SORT_BY = "name"        # "name" = natural filename order, "mtime" = file modified time
 REBUILD_ALL = False     # False = only rebuild shows whose transcripts changed
 TOP_N = 10
+COLLATE_VERSION = 2     # bump when collation changes, so existing show files get rebuilt
+                        # 2 = OBS .mkv/.mp4 twins of one recording are no longer joined
 # ------------------------------------------
 
 LINE_RE = re.compile(r"^\[(\d+):(\d{2})\]\s?(.*)$")
@@ -203,6 +205,7 @@ def build(group, proj, out_path):
     head = [f"# project: {proj.name}",
             f"# source: {proj}",
             f"# STATS: {json.dumps(stats)}",
+            f"# collate_version: {COLLATE_VERSION}",
             f"# FILES ({len(entries)}), in order:"]
     for n, e in enumerate(entries, 1):
         head.append(f"#  {n}. {e['rel']}  starts {fmt(e['offset'])}  "
@@ -224,6 +227,19 @@ def build(group, proj, out_path):
 
 
 BAD = {"MIXED_AUDIO_VIDEO", "SPARSE_TRANSCRIPT", "NO_REACTIONS_FOUND", "QUIET_TRACK"}
+
+
+# The laugh/applause/boo split is an untuned guess from the frequency bands (see step 2
+# settings), so the summary CSVs label those columns "_untuned" until it is calibrated.
+UNTUNED = ("laugh", "applause", "boo", "laugh_per_min")
+
+
+def mark_untuned(rows, cols):
+    for r in rows:
+        for k in UNTUNED:
+            if k in r:
+                r[k + "_untuned"] = r.pop(k)
+    return [c + "_untuned" if c in UNTUNED else c for c in cols]
 
 
 def write_summary(OUT, csv_name):
@@ -250,6 +266,7 @@ def write_summary(OUT, csv_name):
     cols = ["folder", "file", "files", "show_score", "reactions_per_min", "reaction_pct",
             "strong", "reactions", "laugh", "applause", "boo", "loud_speech", "avg_rise_db", "duration_min",
             "words_per_min", "median_db", "flags", "rank_group", "laugh_per_min"]
+    cols = mark_untuned(rows, cols)
     with open(OUT / csv_name, "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.DictWriter(fh, fieldnames=cols, extrasaction="ignore")
         w.writeheader()
@@ -270,7 +287,28 @@ def group_inputs(root):
         proj, matched = project_of(src)
         unmatched += 0 if matched else 1
         groups[str(proj).lower()].append(dict(tp=tp, root=root, src=src, proj=proj))
+    twins = 0
+    for key, g in groups.items():
+        drop = drop_obs_twins([x["src"] for x in g])
+        if drop:
+            twins += len(drop)
+            groups[key] = [x for x in g if x["src"] not in drop]
+    if twins:
+        warnings.append(f"left out {twins} .mkv transcripts that have a same-name .mp4 "
+                        "(OBS remux leftovers of the same recording)")
     return groups, warnings, unmatched
+
+
+def collated_version(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for _ in range(6):
+                ln = fh.readline()
+                if ln.startswith("# collate_version:"):
+                    return int(ln.split(":", 1)[1])
+    except (OSError, ValueError):
+        pass
+    return 1
 
 
 def targets(groups, OUT):
@@ -290,7 +328,8 @@ def targets(groups, OUT):
         used.add((out_dir, name.lower()))
         out_path = out_dir / f"{name}.txt"
         newest = max(x["tp"].stat().st_mtime for x in g)
-        stale = REBUILD_ALL or not out_path.exists() or out_path.stat().st_mtime < newest
+        stale = (REBUILD_ALL or not out_path.exists() or out_path.stat().st_mtime < newest
+                 or collated_version(out_path) != COLLATE_VERSION)
         out.append((g, proj, out_path, stale))
     return out
 

@@ -288,6 +288,19 @@ def analyse(tp, outp):
     tmp.replace(outp)
 
 
+# The laugh/applause/boo split is an untuned guess from the frequency bands (see step 2
+# settings), so the summary CSVs label those columns "_untuned" until it is calibrated.
+UNTUNED = ("laugh", "applause", "boo", "laugh_per_min")
+
+
+def mark_untuned(rows, cols):
+    for r in rows:
+        for k in UNTUNED:
+            if k in r:
+                r[k + "_untuned"] = r.pop(k)
+    return [c + "_untuned" if c in UNTUNED else c for c in cols]
+
+
 def write_summary():
     rows = []
     for p in sorted(OUT.rglob("*.txt")):
@@ -310,6 +323,7 @@ def write_summary():
             "reaction_pct", "strong", "reactions", "laugh", "applause", "boo",
             "loud_speech", "avg_rise_db", "peak_db_rise", "peak_low_db", "peak_lowmid_db",
             "peak_mid_db", "peak_high_db", "duration_min", "words_per_min", "median_db", "flags"]
+    cols = mark_untuned(rows, cols)
     with open(OUT / "shows_summary.csv", "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.DictWriter(fh, fieldnames=cols, extrasaction="ignore")
         w.writeheader()

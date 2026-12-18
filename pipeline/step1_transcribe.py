@@ -4,7 +4,7 @@ Run on its own, or through run_pipeline.py.
 """
 import os, re
 from pathlib import Path
-from pipeline_config import SOURCE_ROOT, TRANSCRIPTS, SKIP_NAMES
+from pipeline_config import SOURCE_ROOT, TRANSCRIPTS, SKIP_NAMES, OBS_PREFER
 
 # ---------------- SETTINGS ----------------
 MODEL = "large-v3"               # "small" if running on CPU
@@ -64,8 +64,16 @@ def find_projects(top):
     return found
 
 
+def no_obs_twins(files):
+    """Skip an .mkv when a same-name .mp4/.mov sits beside it (OBS remux leftover)."""
+    return [f for f in files
+            if not (f.suffix.lower() == ".mkv"
+                    and any(f.with_suffix(x).exists() or f.with_suffix(x.upper()).exists()
+                            for x in OBS_PREFER))]
+
+
 def largest(files):
-    files = list(files)
+    files = no_obs_twins(files)
     if FALLBACK_ALL_VIDEOS or len(files) <= 1:
         return files
     return [max(files, key=lambda f: f.stat().st_size)]
@@ -110,7 +118,7 @@ def build_jobs(top):
 
     # media not inside any project folder
     if top not in proj_set:
-        for f in files_under(top, MEDIA, skip_dirs=proj_set):
+        for f in no_obs_twins(files_under(top, MEDIA, skip_dirs=proj_set)):
             jobs.append((f, f"{top.name}_{f.stem}"))
     return jobs
 

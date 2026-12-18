@@ -31,7 +31,15 @@ logged to `pipeline_log.csv` on the output drive.
 | 3 Collate shows | `step3_collate.py` | both of the above | `Transcripts_Collated\PeakAnalysis\` and `\Transcripts\` |
 | 4 Show cards | `step4_context_summary.py` | `Transcripts_Collated\PeakAnalysis\` | `Transcripts_Collated\ContextualSummary\` |
 
-Step 4 needs the Ollama app running. Each script can still be run on its own.
+Step 4 needs the Ollama app running.
+
+OBS leaves an `.mkv` next to the remuxed `.mp4` of the same recording. Step 1 skips the
+`.mkv` when the `.mp4` is there, and step 3 leaves out any older `.mkv` transcripts that
+have an `.mp4` twin, so a show isn't counted twice.
+
+In the summary CSVs, the laugh / applause / boo columns end in `_untuned`: that split is a
+first guess from the frequency bands and hasn't been calibrated against real shows yet.
+Use `reactions`, `show_score` and `strong` for ranking. Each script can still be run on its own.
 
 ## Settings
 
