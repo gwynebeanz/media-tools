@@ -5,7 +5,8 @@ r"""run_pipeline.py - the whole show analysis pipeline in one window.
 Goes through the steps in order. Before each one it shows what it would do and asks.
 Nothing is moved or deleted: every step only writes new files into the output folders,
 and skips work that's already done, so it's always safe to stop and run it again later.
-Every step that runs is logged to pipeline_log.csv in the output drive.
+Every step that runs, and every settings change, is logged to pipeline_log.csv in the
+output folder. Press "s" at the first question to pick folders and show-card choices.
 
   1  Transcribe        footage           -> Transcripts
   2  Analyse audio     Transcripts       -> Transcripts_Analysed
@@ -26,6 +27,13 @@ STEPS = [(1, "Transcribe", "step1_transcribe"),
 
 
 def log(step, name, planned, result, minutes, note=""):
+    try:
+        _log(step, name, planned, result, minutes, note)
+    except OSError as e:
+        print(f"   (couldn't write to the log at {cfg.LOG}: {e})")
+
+
+def _log(step, name, planned, result, minutes, note):
     new = not cfg.LOG.exists()
     cfg.LOG.parent.mkdir(parents=True, exist_ok=True)
     with open(cfg.LOG, "a", newline="", encoding="utf-8-sig" if new else "utf-8") as fh:
@@ -45,15 +53,17 @@ def ask(prompt, allowed):
 
 
 def header():
+    c = cfg.CONTEXT_SETTINGS
     print("=" * 70)
     print(" SHOW ANALYSIS PIPELINE")
     print("=" * 70)
-    for label, p in (("Output drive", cfg.BASE), ("Footage", cfg.SOURCE_ROOT)):
+    for label, p in (("Footage", cfg.SOURCE_ROOT), ("Output", cfg.BASE)):
         if p.exists():
             free = shutil.disk_usage(p).free / 1e9
-            print(f" {label:13} {p}  (label '{cfg.drive_label(p)}', {free:.0f} GB free)")
+            print(f" {label:13} {p}  (drive '{cfg.drive_label(p)}', {free:.0f} GB free)")
         else:
-            print(f" {label:13} {p}  NOT CONNECTED")
+            print(f" {label:13} {p}  NOT FOUND")
+    print(f" Show cards    {describe_context(c)}")
     print(f" Log           {cfg.LOG}")
     print()
     for n, name, _ in STEPS:
@@ -61,13 +71,102 @@ def header():
     print()
 
 
+def describe_context(c):
+    if c["only"]:
+        who = "only shows matching " + ", ".join(c["only"])
+    else:
+        who = f"top {c['top_n_shows'] or 'all'} shows, at least {c['min_show_min']} min"
+    return who + (", redo existing cards" if c["redo"] else "")
+
+
+def pick_folder(title, current):
+    """Windows folder picker. Falls back to typing a path if the picker can't open."""
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        chosen = filedialog.askdirectory(title=title, initialdir=str(current), mustexist=True)
+        root.destroy()
+        return chosen or None             # None = you pressed Cancel
+    except Exception as e:
+        print(f"   (folder picker unavailable: {e})")
+        typed = input("   Type or paste the folder path (Enter = keep current): ").strip().strip('"')
+        return typed or None
+
+
+def settings_menu():
+    """Change folders and show-card choices. Saved to pipeline_settings.json and logged."""
+    global cfg
+    s = cfg.load_settings()
+    changes = []
+    while True:
+        f, c = s["folders"], s["context"]
+        print("\n SETTINGS (saved in pipeline_settings.json)")
+        print(f"   1  Footage folder       {f['footage']}")
+        print(f"   2  Output folder        {f['output']}")
+        print(f"   3  Show cards: how many top shows (0 = all)   {c['top_n_shows']}")
+        print(f"   4  Show cards: shortest show, minutes         {c['min_show_min']}")
+        print(f"   5  Show cards: only these shows               {', '.join(c['only']) or '(all)'}")
+        print(f"   6  Show cards: redo shows that have a card    {'yes' if c['redo'] else 'no'}")
+        a = ask("Change which? [1-6, Enter = done] ", ["", "1", "2", "3", "4", "5", "6"])
+        if a == "":
+            break
+        if a in "12":
+            key = "footage" if a == "1" else "output"
+            new = pick_folder(f"Choose the {key} folder", f[key])
+            if not new:
+                print("   Unchanged.")
+                continue
+            if not Path(new).is_dir():
+                print(f"   {new} isn't a folder that exists right now. Unchanged.")
+                continue
+            new = str(Path(new))
+            changes.append(f"{key} folder: {f[key]} -> {new}")
+            f[key] = new
+        elif a in "34":
+            key = "top_n_shows" if a == "3" else "min_show_min"
+            typed = input(f"   New value (now {c[key]}): ").strip()
+            try:
+                val = int(typed) if a == "3" else float(typed)
+                if val < 0:
+                    raise ValueError
+            except ValueError:
+                print("   Needs a number of 0 or more. Unchanged.")
+                continue
+            changes.append(f"{key}: {c[key]} -> {val}")
+            c[key] = val
+        elif a == "5":
+            typed = input("   Part of the show names, comma-separated, e.g. 2025-02-04, RBB "
+                          "(Enter = all shows): ").strip()
+            val = [x.strip() for x in typed.split(",") if x.strip()]
+            changes.append(f"only: {c['only']} -> {val}")
+            c["only"] = val
+        elif a == "6":
+            c["redo"] = not c["redo"]
+            changes.append(f"redo: {not c['redo']} -> {c['redo']}")
+    if changes:
+        cfg.save_settings(s)
+        cfg = importlib.reload(cfg)
+        for ch in changes:
+            log("settings", "changed", "", {}, 0, ch)
+        print(f"Saved {len(changes)} change(s).\n")
+        header()
+
+
 def main():
     header()
-    if not cfg.BASE.exists():
-        print("The output drive isn't connected. Plug it in (or fix BASE in pipeline_config.py) and try again.")
-        return
-    a = ask("Start at which step? [Enter = 1, or 2/3/4, q = quit] ", ["", "1", "2", "3", "4", "q"])
+    while True:
+        a = ask("Start at which step? [Enter = 1, or 2/3/4, s = change settings, q = quit] ",
+                ["", "1", "2", "3", "4", "s", "q"])
+        if a != "s":
+            break
+        settings_menu()
     if a == "q":
+        return
+    if not cfg.BASE.exists():
+        print("The output folder isn't there. Plug the drive in, or press s to choose another folder.")
         return
     start = int(a or 1)
     run_all = False

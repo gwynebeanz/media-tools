@@ -35,16 +35,28 @@ Step 4 needs the Ollama app running. Each script can still be run on its own.
 
 ## Settings
 
-All folders live in `pipeline_config.py`. The drives are found by their **label**
-(`F-EXT`), so it doesn't matter whether Windows mounts the drive as F: or G: today.
-The letter after the label is only a fallback. Old transcripts that say `G:\...` in their
-`# source:` line are still found if the drive comes back as a different letter.
+Press **s** at the first question to open the settings menu. From there you can:
 
-To check everything lines up (drives, folders, Ollama):
+- pick the **footage folder** and the **output folder** with a normal Windows folder picker
+  (any folder, any drive)
+- choose which shows get **show cards** in step 4: how many top shows, the shortest show
+  length, only shows whose name contains certain text, and whether to redo existing cards
+
+Your choices are saved in `pipeline_settings.json` next to the scripts, so they stick
+between runs, and every change is written to `pipeline_log.csv`. You can also edit that
+file in Notepad. Delete it to go back to the defaults. It isn't stored in GitHub, so
+pulling updates never overwrites your choices.
+
+If a transcript's `# source:` line points at a drive letter that has since changed
+(say `G:\...` but the drive is now F:), the pipeline also looks for the same path on the
+drive of the folders you chose.
+
+To check everything lines up (folders, scripts, Ollama):
 
 ```
 C:\whisper-env\Scripts\python.exe pipeline_config.py
 ```
 
-Per-step tuning (Whisper model, reaction thresholds, how many shows get cards) stays in
-the SETTINGS block at the top of each step script.
+Finer tuning (Whisper model, reaction thresholds, Ollama prompts) is still in the SETTINGS
+block at the top of each step script. Those can move into the settings menu as they need
+changing more often.

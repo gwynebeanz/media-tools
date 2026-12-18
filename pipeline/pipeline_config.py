@@ -1,39 +1,67 @@
-r"""pipeline_config.py - the one place every pipeline script gets its folders from.
-Keep it in the same folder as the scripts. Run it directly to check everything lines up:
-    C:\whisper-env\Scripts\python.exe pipeline_config.py
+r"""pipeline_config.py - the one place every pipeline script gets its settings from.
 
-Drive letters move around (F-EXT sometimes mounts as G:), so the drives are found by
-their volume LABEL first. The letter after the label is only used if no drive with
-that label is plugged in.
+Your choices are saved in pipeline_settings.json next to this file. The easiest way to
+change them is the settings menu in run_pipeline.py (press "s" at the first question),
+which has a folder picker. You can also edit the JSON in Notepad. Anything missing from
+the JSON uses the defaults below.
+
+Check everything lines up:
+    C:\whisper-env\Scripts\python.exe pipeline_config.py
 """
-import os
+import json, os
 from pathlib import Path, PureWindowsPath
 
+SETTINGS_FILE = Path(__file__).resolve().parent / "pipeline_settings.json"
 
-def on_drive(label, fallback):
-    """Root of the drive called `label` (e.g. "F-EXT"), or `fallback` if none is found."""
-    if label and os.name == "nt":
-        import ctypes, string
-        k32 = ctypes.windll.kernel32
-        k32.SetErrorMode(1)                 # no "insert a disk" pop-ups for empty card readers
-        mask = k32.GetLogicalDrives()
-        buf = ctypes.create_unicode_buffer(261)
-        for i, letter in enumerate(string.ascii_uppercase):
-            if not mask & (1 << i):
-                continue
-            root = f"{letter}:\\"
-            if k32.GetVolumeInformationW(
-                    root, buf, len(buf), None, None, None, None, 0) and buf.value == label:
-                return Path(root)
-    return Path(fallback)
+# ---------------- DEFAULTS (used until you save your own) ----------------
+DEFAULTS = {
+    "folders": {
+        "footage": "G:/",           # the footage the transcribe step scans
+        "output": "G:/",            # where every step writes its results
+    },
+    "ollama": {
+        "url": "http://localhost:11434",
+        "model": "qwen3.5:4b",      # exact name from `ollama list`; blank = use the only installed model
+    },
+    "context": {                    # step 4, show cards: which shows get one
+        "top_n_shows": 25,          # best N eligible shows by show_score; 0 = every eligible show
+        "only": [],                 # e.g. ["2025-02-04"]: just shows whose name contains this
+        "min_show_min": 20,         # ignore anything shorter than this many minutes
+        "redo": False,              # true = redo shows that already have a card
+    },
+}
+# -------------------------------------------------------------------------
 
 
-# ---------------- EDIT THESE ----------------
-BASE = on_drive("F-EXT", "G:/")         # drive/folder that holds ALL pipeline output
-SOURCE_ROOT = on_drive("F-EXT", "G:/")  # footage the transcribe step scans
-OLLAMA_URL = "http://localhost:11434"
-OLLAMA_MODEL = "qwen3.5:4b"             # exact name from `ollama list`; blank = use the only installed model
-# --------------------------------------------
+def load_settings():
+    """Defaults, with whatever is in pipeline_settings.json on top."""
+    s = json.loads(json.dumps(DEFAULTS))
+    if SETTINGS_FILE.exists():
+        try:
+            saved = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+        except ValueError as e:
+            raise SystemExit(f"{SETTINGS_FILE} has a typo ({e}). Fix it in Notepad, or delete "
+                             "the file to go back to the defaults.")
+        for section, values in saved.items():
+            if isinstance(values, dict) and isinstance(s.get(section), dict):
+                s[section].update(values)
+            else:
+                s[section] = values
+    return s
+
+
+def save_settings(s):
+    tmp = SETTINGS_FILE.with_name(SETTINGS_FILE.name + ".tmp")
+    tmp.write_text(json.dumps(s, indent=2), encoding="utf-8")
+    tmp.replace(SETTINGS_FILE)
+
+
+SETTINGS = load_settings()
+BASE = Path(SETTINGS["folders"]["output"])
+SOURCE_ROOT = Path(SETTINGS["folders"]["footage"])
+OLLAMA_URL = SETTINGS["ollama"]["url"]
+OLLAMA_MODEL = SETTINGS["ollama"]["model"]
+CONTEXT_SETTINGS = SETTINGS["context"]
 
 TRANSCRIPTS = BASE / "Transcripts"                  # step 1: plain transcripts, one per recording
 ANALYSED = BASE / "Transcripts_Analysed"            # step 2: transcripts + reactions/bands, one per recording
@@ -85,21 +113,23 @@ def ollama_model():
         return OLLAMA_MODEL
     if len(names) == 1:
         return names[0]
-    raise SystemExit(f"Set OLLAMA_MODEL in pipeline_config.py. Installed: {names}")
+    raise SystemExit(f"Several models installed, set ollama > model in {SETTINGS_FILE.name}. "
+                     f"Installed: {names}")
 
 
 def check():
     import re, json, shutil, urllib.request
     here = Path(__file__).resolve().parent
-    print("DRIVES")
-    for label, p in (("output (BASE)", BASE), ("footage (SOURCE_ROOT)", SOURCE_ROOT)):
+    print(f"SETTINGS  {SETTINGS_FILE}{'' if SETTINGS_FILE.exists() else '  (not saved yet, using defaults)'}")
+    print("\nFOLDERS YOU CHOSE")
+    for label, p in (("output", BASE), ("footage", SOURCE_ROOT)):
         if p.exists():
             u = shutil.disk_usage(p)
             print(f"  ok       {label:22} {p}  label '{drive_label(p)}', "
                   f"{u.total / 1e12:.2f} TB, {u.free / 1e9:.0f} GB free")
         else:
             print(f"  MISSING  {label:22} {p}")
-    print("\nFOLDERS")
+    print("\nSTEP FOLDERS")
     rows = [("1 transcripts", TRANSCRIPTS), ("2 analysed", ANALYSED),
             ("3 collated plain", COLLATED_PLAIN), ("3 collated peaks", COLLATED_PEAKS),
             ("4 context", CONTEXT)]

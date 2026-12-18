@@ -6,15 +6,16 @@ import re, json, csv, time, urllib.request, urllib.error
 from datetime import datetime
 from pathlib import Path
 from tqdm import tqdm
-from pipeline_config import COLLATED_PEAKS, CONTEXT, OLLAMA_URL, ollama_model
+from pipeline_config import COLLATED_PEAKS, CONTEXT, OLLAMA_URL, ollama_model, CONTEXT_SETTINGS
+
+# Which shows to process: change these in the runner's settings menu (pipeline_settings.json)
+TOP_N_SHOWS = int(CONTEXT_SETTINGS["top_n_shows"])   # best N eligible shows by show_score; 0 = all
+ONLY = list(CONTEXT_SETTINGS["only"])                # just shows whose name contains one of these
+MIN_SHOW_MIN = float(CONTEXT_SETTINGS["min_show_min"])  # ignore anything shorter (clips, ads, assets)
+REDO = bool(CONTEXT_SETTINGS["redo"])                # True = redo shows that already have a card
 
 # ---------------- SETTINGS ----------------
-# Which shows to process
-TOP_N_SHOWS = 25            # best N eligible shows by show_score; 0 = every eligible show
-ONLY = []                   # e.g. ["2025-02-04"]: just shows whose name contains this (overrides the rest)
-MIN_SHOW_MIN = 20           # ignore anything shorter than this (clips, ads, assets)
 SKIP_FLAGS = {"MIXED_AUDIO_VIDEO", "SPARSE_TRANSCRIPT"}   # data we can't trust yet
-REDO = False                # True = redo shows that already have a card
 
 # How the model is used (tuned for a 6 GB GPU and a small model)
 CHUNK_MIN = 10              # minutes of show per model call
@@ -475,8 +476,11 @@ def preview():
     todo = pending()
     ok, msg = ollama_status()
     lines = [f"{COLLATED_PEAKS}  ->  {CONTEXT}",
-             f"{len(todo)} shows need a show card (top {TOP_N_SHOWS or 'all'} eligible, "
-             f"min {MIN_SHOW_MIN} min, skipping flags {', '.join(sorted(SKIP_FLAGS))}).",
+             f"{len(todo)} shows need a show card ("
+             + (f"only shows matching {', '.join(ONLY)}" if ONLY else
+                f"top {TOP_N_SHOWS or 'all'} eligible, min {MIN_SHOW_MIN:g} min, "
+                f"skipping flags {', '.join(sorted(SKIP_FLAGS))}")
+             + (", redoing existing cards" if REDO else "") + ").",
              ("" if ok else "WARNING: ") + msg]
     lines += [f"   {s['name']} ({s['stats'].get('duration_min')} min)" for s in todo[:10]]
     if len(todo) > 10:

@@ -1,2 +1,4 @@
 __pycache__/
 *.pyc
+pipeline/pipeline_settings.json
+*.tmp
